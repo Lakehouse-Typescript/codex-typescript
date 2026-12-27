@@ -10,10 +10,15 @@ Use Node.js 22.15 or later and npm.
 npm ci
 npm run build
 node dist/cli.js --help
-npm test
 ```
 
-The tests use temporary projects and a local HTTP server. For a live conversation, choose a model that supports streaming and function calls. Set `OPENAI_MODEL` and load `OPENAI_API_KEY` through your shell or secret manager for the default Responses API endpoint.
+Run `npm test` for an offline check. The suite uses temporary projects and a
+local HTTP server. It exercises streaming replies, command approvals, and
+conversation history.
+
+### Start and resume a conversation
+
+For a live conversation, choose a model that supports streaming and function calls. Set `OPENAI_MODEL` and load `OPENAI_API_KEY` through your shell or secret manager for the default Responses API endpoint.
 
 ```sh
 node dist/cli.js exec "Where does this project handle command timeouts?"
