@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { integer } from './util.js'
+import { bounded, integer } from './util.js'
 
 export async function runCommand(root: string, command: string, timeout: number, signal?: AbortSignal) {
   if (process.platform !== 'linux') throw new Error('Isolated commands require Linux with Bubblewrap')
@@ -73,7 +73,7 @@ export async function runCommand(root: string, command: string, timeout: number,
       child.once('close', resolve)
     })
     signal?.throwIfAborted()
-    if (output.length > 24000) output = output.slice(0, 24000) + '\n[truncated]'
+    output = bounded(output)
     if (timedOut) output += '\n[command timed out]'
     return { exit_code: timedOut ? 124 : (code ?? 1), aggregated_output: output }
   } finally {

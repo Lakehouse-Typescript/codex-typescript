@@ -63,7 +63,7 @@ export type ThreadEvent =
   | { type: 'thread.started'; thread_id: string }
   | { type: 'turn.started' }
   | { type: 'item.started' | 'item.completed'; item: ThreadItem }
-  | { type: 'message.delta'; delta: string }
+  | { type: 'message.delta'; delta: string; item_id?: string }
   | { type: 'turn.completed'; usage: Usage }
   | { type: 'turn.failed'; error: { message: string } }
 

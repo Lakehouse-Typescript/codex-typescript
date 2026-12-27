@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, readdirSync } from 'node:fs'
+import { once } from 'node:events'
 import { setup, answer, call } from './fixture.mjs'
 
 test('plain text, stdin, output file, listing, resume and fork across processes', async (t) => {
@@ -40,6 +41,27 @@ test('scripted writes require explicit selection and JSON stays machine readable
   assert.equal(readFileSync(join(root, 'note'), 'utf8'), 'written')
   assert.equal(existsSync(home), false)
 })
+test('JSON reports success only after writing the final answer', async (t) => {
+  const { cli, root } = await setup(t, [answer('kept')], [answer('second')])
+  const run = async (file) => {
+    const result = await cli(['exec', '--json', '--ephemeral', '-o', file, 'summarize'])
+    const events = result.stdout
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    assert.equal(events.filter((event) => ['turn.completed', 'turn.failed'].includes(event.type)).length, 1)
+    return { ...result, terminal: events.at(-1) }
+  }
+  const success = await run('answer')
+  assert.equal(success.code, 0)
+  assert.equal(success.terminal.type, 'turn.completed')
+  assert.equal(readFileSync(join(root, 'answer'), 'utf8'), 'kept')
+  const failure = await run('answer/missing')
+  assert.equal(failure.code, 1)
+  assert.equal(failure.terminal.type, 'turn.failed')
+  assert.match(failure.terminal.error.message, /answer\/missing/)
+  assert.equal(readFileSync(join(root, 'answer'), 'utf8'), 'kept')
+})
 test('invalid flags and failure events give useful nonzero exits', async (t) => {
   const { cli } = await setup(t)
   for (const args of [
@@ -48,6 +70,8 @@ test('invalid flags and failure events give useful nonzero exits', async (t) => 
     ['exec', '--max-steps', '0', 'hi'],
     ['review', '-s', 'workspace-write'],
     ['exec', '--unknown'],
+    ['threads', '--last'],
+    ['resume', '--ephemeral', '--last'],
     ['exec'],
   ]) {
     const result = await cli(args)
@@ -58,3 +82,26 @@ test('invalid flags and failure events give useful nonzero exits', async (t) => 
   assert.equal(failure.code, 1)
   assert.equal(JSON.parse(failure.stdout.trim().split('\n').at(-1)).type, 'turn.failed')
 })
+test(
+  'termination during a request reports cancellation and releases the lock',
+  { skip: process.platform === 'win32', timeout: 25000 },
+  async (t) => {
+    const { spawnCli, home } = await setup(t, (res) => {
+      res
+        .writeHead(200, { 'content-type': 'text/event-stream' })
+        .write('data: {"type":"response.created"}\n\n')
+      child.kill('SIGTERM')
+    })
+    const child = spawnCli(['exec', '--json', 'interrupt'])
+    t.after(() => child.kill('SIGKILL'))
+    let stdout = ''
+    child.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk))
+    child.stdin.end()
+    const [code] = await once(child, 'close')
+    assert.equal(code, 143)
+    const event = JSON.parse(stdout.trim().split('\n').at(-1))
+    assert.equal(event.type, 'turn.failed')
+    assert.match(event.error.message, /cancelled/)
+    assert.deepEqual(readdirSync(join(home, 'sessions')), [])
+  },
+)

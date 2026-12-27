@@ -9,8 +9,10 @@ export function integer(value: number, name: string, max = 2_147_483_647) {
   return value
 }
 
-export function bounded(text: string, limit = 24000) {
-  return text.length > limit ? text.slice(0, limit) + '\n[truncated]' : text
+export function bounded(text: string, limit = 24000, suffix = '\n[truncated]') {
+  if (text.length <= limit) return text
+  const end = (text.codePointAt(limit - 1) ?? 0) > 0xffff ? limit - 1 : limit
+  return text.slice(0, end) + suffix
 }
 
 export function clean(text: string) {

@@ -3,17 +3,21 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { existsSync, writeFileSync, readFileSync } from 'node:fs'
 import { Codex } from '../dist/index.js'
-import { setup, call, answer } from './fixture.mjs'
+import { setup, call, answer, streamEvents } from './fixture.mjs'
 
-function chat(chunks, reason = 'stop') {
+function chat(chunks, reason = 'stop', totals = [{ prompt_tokens: 3, completion_tokens: 1 }]) {
   return (res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     const send = (chunk) => res.write('data: ' + JSON.stringify({ id: 'turn', ...chunk }) + '\n\n')
     for (const delta of chunks) send({ choices: [{ index: 0, delta, finish_reason: null }] })
     send({ choices: [{ index: 0, delta: {}, finish_reason: reason }] })
-    send({ choices: [], usage: { prompt_tokens: 3, completion_tokens: 1 } })
+    for (const usage of totals) send({ choices: [], usage })
     res.end('data: [DONE]\n\n')
   }
+}
+
+function startChat({ config, root }, options) {
+  return new Codex({ ...config, api: 'chat' }).startThread({ workingDirectory: root, ...options })
 }
 
 test('chat streams fragmented calls and supplies tool outputs with matching ids', async (t) => {
@@ -38,11 +42,12 @@ test('chat streams fragmented calls and supplies tool outputs with matching ids'
     chat([{ content: 'co' }, { content: 'balt' }]),
   )
   writeFileSync(join(root, 'note'), 'cobalt')
-  const thread = new Codex({ ...config, api: 'chat' }).startThread({ workingDirectory: root })
+  const thread = startChat({ config, root }, { maxSteps: 2 })
   const result = await thread.run('which color?')
   assert.equal(result.finalResponse, 'cobalt')
   assert.equal(result.usage.input_tokens, 6)
   assert.equal(requests[0].url, '/v1/chat/completions')
+  assert.equal(requests[1].body.tools, undefined)
   assert.equal(requests[1].body.messages.at(-2).tool_calls[0].id, 'c1')
   assert.deepEqual(requests[1].body.messages.at(-1), {
     role: 'tool',
@@ -51,11 +56,97 @@ test('chat streams fragmented calls and supplies tool outputs with matching ids'
   })
 })
 test('truncated chat answers cannot complete or run commands', async (t) => {
-  const { config, root } = await setup(t, chat([{ content: 'partial' }], 'length'))
-  await assert.rejects(
-    new Codex({ ...config, api: 'chat' }).startThread({ workingDirectory: root }).run('x'),
-    /length/,
+  const fixture = await setup(t, chat([{ content: 'partial' }], 'length'))
+  await assert.rejects(startChat(fixture).run('x'), /length/)
+})
+test('chat uses one usage total per request and accepts missing counts', async (t) => {
+  const totals = { prompt_tokens: 4, completion_tokens: 2, prompt_tokens_details: { cached_tokens: 1 } }
+  const fixture = await setup(
+    t,
+    chat([{ content: 'one' }], 'stop', [totals, totals]),
+    chat([{ content: 'two' }], 'stop', [{}]),
   )
+  const thread = startChat(fixture)
+  const first = await thread.run('count')
+  assert.equal(first.usage.input_tokens, 4)
+  assert.equal(first.usage.output_tokens, 2)
+  assert.equal(first.usage.cached_input_tokens, 1)
+  const second = await thread.run('more')
+  assert.ok(Object.values(second.usage).every((n) => n === 0))
+})
+test('chat keeps indexed tool calls in order and rejects conflicting fragments before approval', async (t) => {
+  const part = (index, id) => ({
+    index,
+    id,
+    type: 'function',
+    function: { name: 'list_files', arguments: '{"directory":".","offset":0}' },
+  })
+  const fixture = await setup(
+    t,
+    chat([{ tool_calls: [part(1, 'second'), part(0, 'first')] }], 'tool_calls'),
+    chat([{ content: 'done' }]),
+    chat(
+      [
+        {
+          tool_calls: [{ index: 0, id: 'left', function: { name: 'run_command', arguments: '{"command":' } }],
+        },
+        { tool_calls: [{ index: 0, id: 'right', function: { arguments: '"echo hi"}' } }] },
+      ],
+      'tool_calls',
+    ),
+  )
+  let approvals = 0
+  const thread = startChat(fixture, {
+    allowCommands: true,
+    approve: () => {
+      approvals++
+      return false
+    },
+  })
+  const result = await thread.run('list')
+  assert.deepEqual(
+    result.items.slice(0, 2).map((item) => item.id),
+    ['first', 'second'],
+  )
+  await assert.rejects(thread.run('run'), /conflicting/i)
+  assert.equal(approvals, 0)
+  assert.equal(fixture.requests.length, 3)
+})
+test('incomplete output and commentary alone cannot commit a turn or trigger edits', async (t) => {
+  const edit = call('edit_file', { path: 'new', kind: 'add', before: '', after: 'data' })
+  const { root, start, client } = await setup(
+    t,
+    [edit, { ...answer('partial'), status: 'incomplete' }],
+    [{ ...answer('working'), phase: 'commentary' }],
+  )
+  let approvals = 0
+  const thread = start({
+    sandboxMode: 'workspace-write',
+    approve: () => {
+      approvals++
+      return true
+    },
+  })
+  await assert.rejects(thread.run('edit'), /incomplete/i)
+  await assert.rejects(thread.run('status'), /final message/i)
+  assert.equal(approvals, 0)
+  assert.equal(existsSync(join(root, 'new')), false)
+  assert.deepEqual(client.listThreads(root), [])
+})
+test('refusal text streams and completes like other messages', async (t) => {
+  const output = [{ ...answer(''), content: [{ type: 'refusal', refusal: 'declined' }] }]
+  const { start } = await setup(
+    t,
+    streamEvents(
+      { type: 'response.refusal.delta', delta: 'declined' },
+      { type: 'response.completed', response: { status: 'completed', output } },
+    ),
+  )
+  const { events } = await start().runStreamed('ask')
+  const all = await Array.fromAsync(events)
+  assert.equal(all.find((event) => event.type === 'message.delta')?.delta, 'declined')
+  assert.equal(all.at(-2).item.text, 'declined')
+  assert.equal(all.at(-1).type, 'turn.completed')
 })
 test('prompt-only mode omits project guidance and tools', async (t) => {
   const { root, start, requests } = await setup(t, [answer('ok')])
@@ -72,7 +163,7 @@ test('request deadline covers a stalled response body', { timeout: 3000 }, async
   )
   await assert.rejects(
     new Codex({ ...config, timeoutMs: 150 }).startThread({ workingDirectory: root }).run('wait'),
-    /timeout|timed out|aborted/i,
+    /timed out after 150 ms/i,
   )
 })
 test('cancellation while reviewing leaves the file alone', async (t) => {

@@ -54,6 +54,60 @@ test('search returns successive pages', (t) => {
   assert.equal(two.results.length, 11)
   assert.equal(two.nextOffset, null)
 })
+test('search distinguishes a full final page from an available next page', (t) => {
+  const root = temp(t)
+  const ws = new Workspace(root)
+  writeFileSync(join(root, 'many'), 'x\n'.repeat(50200))
+  const first = JSON.parse(ws.list('x', 50000))
+  assert.equal(first.nextOffset, 50100)
+  assert.equal(first.complete, false)
+  const last = JSON.parse(ws.list('x', first.nextOffset))
+  assert.equal(last.results.length, 100)
+  assert.equal(last.results.at(-1), 'many:50200: x')
+  assert.equal(last.nextOffset, null)
+  assert.equal(last.complete, true)
+  for (const offset of [-1, 0.5, NaN, Infinity]) assert.throws(() => ws.list('x', offset), /offset/)
+})
+test('nested ignore exceptions apply to visible directories and keep ancestor rules active', (t) => {
+  const root = temp(t)
+  const ws = new Workspace(root)
+  mkdirSync(join(root, 'src/logs'), { recursive: true })
+  mkdirSync(join(root, 'src/private'))
+  writeFileSync(join(root, '.gitignore'), '*.log\nlogs/\nprivate/\n')
+  writeFileSync(join(root, 'src/.gitignore'), '!keep.log\n!logs/\n!private/hidden\n!.env\n')
+  for (const path of [
+    'keep.log',
+    'src/keep.log',
+    'src/logs/info',
+    'src/logs/dump.log',
+    'src/private/hidden',
+    'src/.env',
+  ])
+    writeFileSync(join(root, path), 'sample')
+  for (const scope of ['.', 'src'])
+    assert.deepEqual(JSON.parse(ws.list('sample', 0, scope)).results, [
+      'src/keep.log:1: sample',
+      'src/logs/info:1: sample',
+    ])
+  assert.deepEqual(JSON.parse(ws.list(undefined, 0, 'src/logs')).results, ['src/logs/info'])
+  assert.equal(ws.read('src/logs/info', 1, 1), '1: sample')
+  ws.prepare('src/keep.log', 'update', 'sample', 'changed').apply()
+  assert.equal(ws.read('src/keep.log', 1, 1), '1: changed')
+  for (const path of ['keep.log', 'src/logs/dump.log', 'src/private/hidden', 'src/.env'])
+    assert.throws(() => ws.read(path, 1, 1))
+})
+test('search excerpts show late matches and preserve whole Unicode characters', (t) => {
+  const root = temp(t)
+  const ws = new Workspace(root)
+  writeFileSync(join(root, 'lines'), '🌲'.repeat(300) + 'match\nmatch' + '🌲'.repeat(300))
+  const { results } = JSON.parse(ws.list('match'))
+  assert.equal(results.length, 2)
+  for (const line of results) {
+    assert.match(line, /match/)
+    assert.ok(line.isWellFormed())
+    assert.ok(line.length < 340)
+  }
+})
 test('regular text only, including writes after an intervening directory change', (t) => {
   const root = temp(t),
     outside = temp(t),

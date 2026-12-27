@@ -51,6 +51,32 @@ const line = (value: string) => process.stderr.write(clean(value) + '\n')
 const json = (value: unknown) => process.stdout.write(JSON.stringify(value) + '\n')
 const commands = '/new  /threads  /resume ID  /fork ID  /status  /help  /exit'
 
+function terminalMessages() {
+  const pending = new Map<string | undefined, string>()
+  return {
+    delta(id: string | undefined, text: string) {
+      if (pending.size && !pending.has(id)) console.log()
+      pending.set(id, (pending.get(id) ?? '') + text)
+      process.stdout.write(clean(text))
+    },
+    complete(id: string, text: string) {
+      const key = pending.has(id) ? id : undefined
+      const shown = pending.get(key) ?? ''
+      // Some providers stream several messages together and omit the IDs.
+      if (key === undefined && shown.length > text.length && shown.startsWith(text)) {
+        pending.set(key, shown.slice(text.length))
+        return
+      }
+      pending.delete(key)
+      const remaining = text.startsWith(shown) ? text.slice(shown.length) : '\n' + text
+      if (remaining || !pending.size) console.log(clean(remaining))
+    },
+    interrupt() {
+      if (pending.size) console.log()
+    },
+  }
+}
+
 async function main() {
   const { values: v, positionals: words } = parseArgs({
     allowPositionals: true,
@@ -107,9 +133,10 @@ async function main() {
     if (action !== 'review' || v['no-tools'])
       throw new Error('Git targets require review with workspace access')
   }
-  if (action === 'threads') return showThreads()
   const continuation = action === 'resume' || action === 'fork'
   if (v.last && !continuation) throw new Error('Use --last with resume or fork')
+  if (action === 'threads') return showThreads()
+  if (action === 'resume' && v.ephemeral) throw new Error('Use fork --ephemeral to continue in memory')
   const id = continuation ? (v.last ? list()[0]?.id : words.shift()) : undefined
   if (continuation && !id) throw new Error('Supply a saved thread id or use --last with a saved conversation')
   const sandboxMode = v.sandbox ?? 'read-only'
@@ -127,23 +154,28 @@ async function main() {
     throw new Error('Edits require a terminal for review or explicit --apply')
   if (!tty && allowCommands && !v['allow-commands'])
     throw new Error('Commands require a terminal for review or explicit --allow-commands')
-  const schema = v['output-schema'] ? JSON.parse(readFileSync(v['output-schema'], 'utf8')) : undefined
+  const schema =
+    v['output-schema'] === undefined ? undefined : JSON.parse(readFileSync(v['output-schema'], 'utf8'))
   if (schema !== undefined && (!schema || Array.isArray(schema) || typeof schema !== 'object'))
     throw new Error('Expected a schema object')
   const controller = new AbortController()
   const { signal } = controller
   let rl: Interface | undefined
-  const stop = () => {
+  const stop = (code: number) => {
+    process.exitCode = code
     controller.abort()
     rl?.close()
-    process.exitCode = 130
+    process.stdin.destroy()
   }
-  process.once('SIGINT', stop)
+  const interrupt = () => stop(130)
+  const terminate = () => stop(143)
+  process.once('SIGINT', interrupt)
+  process.once('SIGTERM', terminate)
   function ask(prompt: string) {
     signal.throwIfAborted()
     if (!rl) {
       rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true })
-      rl.on('SIGINT', stop)
+      rl.on('SIGINT', interrupt)
       rl.on('close', () => {
         if (!signal.aborted) controller.abort()
       })
@@ -186,7 +218,9 @@ async function main() {
       !process.stdin.isTTY ||
       (exec && !prompt && !images.length && action !== 'review')
     ) {
-      const stdin = readFileSync(0, 'utf8')
+      let stdin = ''
+      for await (const chunk of process.stdin.setEncoding('utf8')) stdin += chunk
+      signal.throwIfAborted()
       prompt = prompt && prompt !== '-' ? prompt + (stdin ? '\n<stdin>\n' + stdin + '\n</stdin>' : '') : stdin
     }
     if (action === 'review')
@@ -214,6 +248,7 @@ async function main() {
           line(
             `${thread.id ?? 'New conversation'} · ${sandboxMode} · ${v.ephemeral ? 'memory' : 'saved locally'}`,
           )
+        else if (cmd === '/resume' && v.ephemeral) line('Use /fork ID to continue in memory.')
         else if ((cmd === '/resume' || cmd === '/fork') && target && list().some((t) => t.id === target))
           thread =
             cmd === '/resume' ? client.resumeThread(target, options) : client.forkThread(target, options)
@@ -229,38 +264,44 @@ async function main() {
       images = []
       prompt = ''
       let final = '',
-        streamed = false,
         failed = false
-      for await (const event of events) {
+      const display = chat ? terminalMessages() : undefined
+      for await (let event of events) {
+        if (event.type === 'turn.completed' && v['output-last-message'] !== undefined) {
+          try {
+            writeFileSync(v['output-last-message'], final, { mode: 0o600 })
+          } catch (error) {
+            event = {
+              type: 'turn.failed',
+              error: { message: 'Could not save the final answer: ' + message(error) },
+            }
+          }
+        }
         if (v.json) json(event)
         if (event.type === 'item.started' && event.item.type === 'command_execution' && !v.json)
           line('Requested command · ' + event.item.command)
-        if (event.type === 'message.delta' && chat) {
-          process.stdout.write(clean(event.delta))
-          streamed = true
-        }
+        if (event.type === 'message.delta') display?.delta(event.item_id, event.delta)
         if (event.type === 'item.completed') {
           const item = event.item
           if (item.type === 'message') {
             final = item.text
-            if (chat) console.log(streamed ? '' : clean(final))
-            streamed = false
+            display?.complete(item.id, final)
           } else if (!v.json) {
             if (item.type === 'file_change') line(item.changes.map((c) => `${c.kind} ${c.path}`).join(', '))
             if (item.type === 'command_execution')
-              line(`$ ${item.command} [${item.exit_code}]\n${item.aggregated_output}`)
+              line(`$ ${item.command} [${item.exit_code ?? 'not run'}]\n${item.aggregated_output}`)
             if (item.type === 'tool_call' && (chat || item.status === 'failed'))
               line(item.status === 'failed' ? `${item.tool} · ${item.output}` : item.tool)
           }
         }
         if (event.type === 'turn.failed') {
           failed = true
+          display?.interrupt()
           if (!v.json) line(event.error.message)
-          if (!chat && !signal.aborted) process.exitCode = 1
+          if (!chat || signal.aborted) process.exitCode ??= 1
         }
       }
       if (!failed) {
-        if (v['output-last-message']) writeFileSync(v['output-last-message'], final, { mode: 0o600 })
         if (!chat && !v.json) console.log(process.stdout.isTTY ? clean(final) : final)
         if (!v.json && !v.ephemeral && !chat) line('Thread ' + thread.id)
       }
@@ -268,7 +309,8 @@ async function main() {
   } catch (error) {
     if (!signal.aborted) throw error
   } finally {
-    process.removeListener('SIGINT', stop)
+    process.removeListener('SIGINT', interrupt)
+    process.removeListener('SIGTERM', terminate)
     rl?.close()
   }
 }

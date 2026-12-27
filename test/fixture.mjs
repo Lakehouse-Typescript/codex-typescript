@@ -28,6 +28,13 @@ export function answer(text) {
   }
 }
 
+export function streamEvents(...events) {
+  return (res) =>
+    res
+      .writeHead(200, { 'content-type': 'text/event-stream' })
+      .end(events.map((event) => 'data: ' + JSON.stringify(event) + '\n\n').join(''))
+}
+
 export async function setup(t, ...replies) {
   const dir = temp(t)
   const root = join(dir, 'repo'),
@@ -48,8 +55,8 @@ export async function setup(t, ...replies) {
     const send = (event) => res.write('data: ' + JSON.stringify(event) + '\r\n\r\n')
     for (const item of reply)
       if (item.type === 'message') {
-        for (const delta of item.content[0].text.match(/.{1,3}/gs) ?? [])
-          send({ type: 'response.output_text.delta', delta })
+        for (const delta of item.content[0].text.match(/.{1,3}/gsu) ?? [])
+          send({ type: 'response.output_text.delta', item_id: item.id, delta })
       }
     send({
       type: 'response.completed',
@@ -76,28 +83,28 @@ export async function setup(t, ...replies) {
   const config = { baseUrl, model: 'fixture', stateDirectory: home }
   const client = new Codex(config)
   const start = (opts) => client.startThread({ workingDirectory: root, ...opts })
-  async function cli(args, stdin = '') {
-    const child = spawn(
-      process.execPath,
-      [fileURLToPath(new URL('../dist/cli.js', import.meta.url)), ...args],
-      {
-        cwd: root,
-        env: {
-          PATH: process.env.PATH,
-          CODEX_TYPESCRIPT_HOME: home,
-          OPENAI_MODEL: 'fixture',
-          OPENAI_BASE_URL: baseUrl,
-        },
-        timeout: 10000,
+  function spawnCli(args) {
+    return spawn(process.execPath, [fileURLToPath(new URL('../dist/cli.js', import.meta.url)), ...args], {
+      cwd: root,
+      env: {
+        PATH: process.env.PATH,
+        CODEX_TYPESCRIPT_HOME: home,
+        OPENAI_MODEL: 'fixture',
+        OPENAI_BASE_URL: baseUrl,
       },
-    )
+      timeout: 20000,
+      killSignal: 'SIGKILL',
+    })
+  }
+  async function cli(args, stdin = '') {
+    const child = spawnCli(args)
     let stdout = '',
       stderr = ''
-    child.stdout.on('data', (chunk) => (stdout += chunk))
-    child.stderr.on('data', (chunk) => (stderr += chunk))
+    child.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk))
+    child.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk))
     child.stdin.end(stdin)
     const [code] = await once(child, 'close')
     return { stdout, stderr, code }
   }
-  return { dir, root, home, requests, config, client, start, cli }
+  return { dir, root, home, requests, config, client, start, cli, spawnCli }
 }

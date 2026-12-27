@@ -22,7 +22,7 @@ import type {
   TurnOptions,
   Usage,
 } from './types.js'
-import { integer, message } from './util.js'
+import { bounded, integer, message } from './util.js'
 import { Workspace } from './workspace.js'
 
 const defaultEndpoint = 'https://api.openai.com/v1'
@@ -33,7 +33,8 @@ function userMessage(input: Input, root: string): ResponseInputItem {
     if (!input.trim()) throw new Error('Expected a prompt')
     return { role: 'user', content: input }
   }
-  if (!input.length) throw new Error('Expected text or an image')
+  if (!input.some((part) => part.type === 'local_image' || (part.type === 'text' && part.text.trim())))
+    throw new Error('Expected text or an image')
   const content: ResponseInputContent[] = input.map((part) => {
     if (part.type === 'text') return { type: 'input_text', text: part.text }
     if (part.type !== 'local_image') throw new Error('Unsupported input')
@@ -55,15 +56,6 @@ function userMessage(input: Input, root: string): ResponseInputItem {
     }
   })
   return { role: 'user', content }
-}
-
-function parseCommand(args: string) {
-  try {
-    const value = JSON.parse(args)?.command
-    return typeof value === 'string' ? value : undefined
-  } catch {
-    return undefined
-  }
 }
 
 export class Codex {
@@ -133,7 +125,8 @@ export class Codex {
 }
 
 export class Thread {
-  private current: Session | undefined
+  private startedId?: string
+  private inMemory?: Session
   private busy = false
   private readonly workspace: Workspace
   private readonly options: ThreadOptions
@@ -148,12 +141,13 @@ export class Thread {
     this.options = { ...options }
     this.workspace = new Workspace(options.workingDirectory ?? process.cwd())
     this.steps = integer(options.maxSteps ?? 24, 'maxSteps', 500)
-    if (options.sandboxMode && !['read-only', 'workspace-write'].includes(options.sandboxMode))
+    if (options.commandTimeoutMs !== undefined) integer(options.commandTimeoutMs, 'commandTimeoutMs')
+    if (options.sandboxMode !== undefined && !['read-only', 'workspace-write'].includes(options.sandboxMode))
       throw new Error('Unknown sandbox mode')
     if (options.ephemeral && savedId) throw new Error('Use forkThread to start an ephemeral copy')
   }
   get id() {
-    return this.current?.id ?? this.savedId ?? null
+    return this.startedId ?? this.savedId ?? null
   }
 
   async runStreamed(input: Input, options: TurnOptions = {}): Promise<StreamedTurn> {
@@ -176,14 +170,15 @@ export class Thread {
 
   private load(id: string, input: Input): Session {
     const from = this.savedId ?? this.sourceId
-    const prior =
-      this.current && !this.savedId ? this.current : from ? this.client.history.load(from) : undefined
+    const prior = this.inMemory ?? (from === undefined ? undefined : this.client.history.load(from))
     if (prior && (prior.workingDirectory !== this.workspace.root || prior.endpoint !== this.client.endpoint))
       throw new Error('Thread belongs to a different workspace or endpoint')
     const model = this.options.model ?? prior?.model ?? this.client.model
     if (!model?.trim()) throw new Error('Choose a model with --model or OPENAI_MODEL')
     const title =
-      typeof input === 'string' ? input : (input.find((part) => part.type === 'text')?.text ?? 'Image')
+      typeof input === 'string'
+        ? input
+        : (input.filter((part) => part.type === 'text').find((part) => part.text.trim())?.text ?? 'Image')
     return {
       version: 1,
       id,
@@ -192,7 +187,7 @@ export class Thread {
       api: this.client.api ?? prior?.api ?? 'responses',
       model,
       updatedAt: new Date().toISOString(),
-      title: prior?.title ?? title.replace(/\s+/g, ' ').slice(0, 100),
+      title: prior?.title ?? bounded(title.replace(/\s+/g, ' ').trim(), 100, ''),
       history: [...(prior?.history ?? [])],
     }
   }
@@ -201,6 +196,8 @@ export class Thread {
     if (this.busy) throw new Error('A turn is already running')
     this.busy = true
     let unlock: (() => void) | undefined
+    let terminal: ThreadEvent | undefined
+    let deadline: AbortSignal | undefined
     try {
       signal?.throwIfAborted()
       const id = this.id ?? randomUUID()
@@ -216,7 +213,7 @@ export class Thread {
       const system = [instructions, this.options.instructions, guidance && 'Project guidance:\n' + guidance]
         .filter(Boolean)
         .join('\n\n')
-      this.current ??= { ...session, history: [...session.history] }
+      this.startedId = id
       session.history.push(inputItem)
       const usage: Usage = {
         input_tokens: 0,
@@ -231,17 +228,18 @@ export class Thread {
       for (let step = 0; step < this.steps; step++) {
         signal?.throwIfAborted()
         const request = session.api === 'chat' ? chat : responses
-        const deadline = AbortSignal.timeout(this.client.timeoutMs)
+        deadline = AbortSignal.timeout(this.client.timeoutMs)
         const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline
         const output = yield* request(connection, {
           model: session.model,
           input: session.history,
           instructions: system,
-          tools: definitions(this.options),
+          tools: step + 1 === this.steps ? [] : definitions(this.options),
           signal: requestSignal,
           outputSchema,
           usage,
         })
+        deadline = undefined
         const calls: ResponseFunctionToolCall[] = []
         let final = ''
         for (const item of output) {
@@ -251,7 +249,7 @@ export class Thread {
             const text = item.content
               .map((part) => (part.type === 'output_text' ? part.text : part.refusal))
               .join('')
-            final = text
+            final = item.phase === 'commentary' ? '' : text
             session.history.push(item)
             yield {
               type: 'item.completed',
@@ -260,11 +258,11 @@ export class Thread {
           } else if (item.type === 'function_call') {
             if (
               typeof item.call_id !== 'string' ||
-              !item.call_id ||
+              !item.call_id.trim() ||
               seen.has(item.call_id) ||
               typeof item.arguments !== 'string' ||
               typeof item.name !== 'string' ||
-              (item.status && item.status !== 'completed')
+              !item.name.trim()
             )
               throw new Error('Invalid or duplicate tool call')
             seen.add(item.call_id)
@@ -280,47 +278,34 @@ export class Thread {
             )
           signal?.throwIfAborted()
           session.updatedAt = new Date().toISOString()
-          if (!this.options.ephemeral) {
+          if (this.options.ephemeral) this.inMemory = session
+          else {
             this.client.history.save(session)
             this.savedId = id
           }
-          this.current = session
-          yield { type: 'turn.completed', usage }
-          return
+          terminal = { type: 'turn.completed', usage }
+          break
         }
         if (step + 1 === this.steps) break
         for (const call of calls) {
           signal?.throwIfAborted()
-          if (
-            call.name === 'run_command' &&
-            this.options.allowCommands &&
-            this.options.tools !== false &&
-            this.options.approve
-          ) {
-            const command = parseCommand(call.arguments)
-            if (command)
-              yield {
-                type: 'item.started',
-                item: {
-                  type: 'command_execution',
-                  id: call.call_id,
-                  command,
-                  aggregated_output: '',
-                  status: 'in_progress',
-                },
-              }
-          }
-          const { item, output } = await invoke(this.workspace, this.options, call, signal)
+          const { item, output } = yield* invoke(this.workspace, this.options, call, signal)
           session.history.push({ type: 'function_call_output', call_id: call.call_id, output })
           yield { type: 'item.completed', item }
         }
       }
-      throw new Error(`Reached the limit of ${this.steps} model requests`)
+      if (!terminal) throw new Error(`Reached the limit of ${this.steps} model requests`)
     } catch (error) {
-      yield { type: 'turn.failed', error: { message: signal?.aborted ? 'Turn cancelled' : message(error) } }
+      const reason = signal?.aborted
+        ? 'Turn cancelled'
+        : deadline?.aborted
+          ? `Model request timed out after ${this.client.timeoutMs} ms`
+          : message(error)
+      terminal = { type: 'turn.failed', error: { message: reason } }
     } finally {
       this.busy = false
       unlock?.()
     }
+    yield terminal
   }
 }

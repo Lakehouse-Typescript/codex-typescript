@@ -26,12 +26,18 @@ const maxSize = 1024 * 1024
 const blocked =
   /^(?:\.codex(?:-typescript)?|\.git|\.hg|\.svn|node_modules|\.env(?:\..*)?|\.npmrc|\.netrc|\.ssh|\.aws|\.gnupg|.*\.(?:pem|key|p12|pfx))$/i
 
-function readText(file: string) {
+class SearchLimit extends Error {}
+
+function readText(file: string, budget?: { remaining: number }) {
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const stat = fstatSync(fd)
     if (!stat.isFile() || stat.size > maxSize || stat.nlink !== 1)
       throw new Error('Expected a regular, single-link file up to 1 MiB')
+    if (budget) {
+      if (stat.size > budget.remaining) throw new SearchLimit()
+      budget.remaining -= stat.size
+    }
     const data = readFileSync(fd)
     if (data.includes(0)) throw new Error('Binary file')
     return {
@@ -43,16 +49,37 @@ function readText(file: string) {
   }
 }
 
-function rules(dir: string) {
-  const matcher = ignore()
+type Rules = Array<{ prefix: string; matcher: ReturnType<typeof ignore> }>
+function rules(dir: string, prefix: string, inherited: Rules): Rules {
   const file = join(dir, '.gitignore')
-  if (lstatSync(file, { throwIfNoEntry: false })?.isFile()) matcher.add(readText(file).text)
-  return matcher
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return inherited
+  return [...inherited, { prefix, matcher: ignore().add(readText(file).text) }]
 }
 
-type Rules = Array<{ prefix: string; matcher: ReturnType<typeof ignore> }>
 function excluded(path: string, stack: Rules) {
-  return stack.some(({ prefix, matcher }) => matcher.ignores(path.slice(prefix.length)))
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const { prefix, matcher } = stack[i]!
+    const match = matcher.test(path.slice(prefix.length))
+    if (match.ignored) return true
+    if (!match.unignored) continue
+    // Each matcher checks parents too. Carry a re-included directory through
+    // ancestor matchers so their file rules still apply inside it.
+    if (path.endsWith('/')) {
+      for (const parent of stack.slice(0, i)) {
+        const relative = path.slice(parent.prefix.length)
+        if (parent.matcher.ignores(relative)) parent.matcher.add('!/' + relative.replace(/[?*\[\]]/g, '\\$&'))
+      }
+    }
+    return false
+  }
+  return false
+}
+
+function excerpt(line: string, index: number, length: number) {
+  if (index + length <= 300) return bounded(line, 300)
+  let start = Math.max(0, index - Math.min(100, Math.max(0, 300 - length)))
+  if ((line.codePointAt(start - 1) ?? 0) > 0xffff) start++
+  return (start ? '…' : '') + bounded(line.slice(start), 300)
 }
 
 export class Workspace {
@@ -71,10 +98,10 @@ export class Workspace {
     )
       throw new Error('Use an allowed relative workspace path')
     let dir = this.root
-    const stack: Rules = []
+    let stack: Rules = []
     let prefix = ''
     for (const [i, part] of parts.entries()) {
-      stack.push({ prefix, matcher: rules(dir) })
+      stack = rules(dir, prefix, stack)
       dir = join(dir, part)
       const stat = lstatSync(dir, { throwIfNoEntry: false })
       const parent = directory || i < parts.length - 1
@@ -84,7 +111,7 @@ export class Workspace {
       if (!stat || (parent ? !stat.isDirectory() : !stat.isFile()))
         throw new Error('Expected a regular workspace file through real directories')
     }
-    return dir
+    return { file: dir, stack }
   }
 
   permitted(path: string) {
@@ -106,7 +133,7 @@ export class Workspace {
     integer(start, 'start')
     integer(count, 'count', 500)
     return bounded(
-      readText(this.resolve(path))
+      readText(this.resolve(path).file)
         .text.split('\n')
         .slice(start - 1, start + count - 1)
         .map((s, i) => `${start + i}: ${s}`)
@@ -115,58 +142,56 @@ export class Workspace {
   }
 
   list(query?: string, offset = 0, scope = '.') {
-    integer(offset + 1, 'offset + 1', 50001)
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Expected a nonnegative integer offset')
     if (query !== undefined && !query) throw new Error('Supply a literal search string')
     const results: string[] = []
     let scanned = 0,
-      hits = 0,
-      bytes = 0
+      hits = 0
+    const budget = { remaining: 32 * maxSize }
     const root = this.root
     const start = scope === '.' ? '' : scope + '/'
-    if (start) {
-      const location = this.resolve(scope, false, true)
-      if (!lstatSync(location).isDirectory()) throw new Error('Expected a directory')
-    }
+    const inherited = start ? this.resolve(scope, false, true).stack : []
     function walk(prefix: string, stack: Rules): boolean {
       const dir = join(root, prefix)
-      const nested = [...stack, { prefix, matcher: rules(dir) }]
+      const nested = rules(dir, prefix, stack)
       const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
       for (const entry of entries) {
-        if (++scanned > 50000 || bytes > 32 * maxSize) return false
+        if (++scanned > 50000) return false
         if (blocked.test(entry.name) || /[\\\x00-\x1f\x7f]/u.test(entry.name)) continue
         const path = prefix + entry.name + (entry.isDirectory() ? '/' : '')
         if (excluded(path, nested)) continue
         if (entry.isDirectory()) {
-          if ((!start || start.startsWith(path) || path.startsWith(start)) && !walk(path, nested))
-            return false
-        } else if (entry.isFile() && path.startsWith(start)) {
+          if (!walk(path, nested)) return false
+        } else if (entry.isFile()) {
           if (query === undefined) {
             if (hits++ >= offset) results.push(path)
           } else {
             let text: string
             try {
-              text = readText(join(root, path)).text
-            } catch {
+              text = readText(join(root, path), budget).text
+            } catch (error) {
+              if (error instanceof SearchLimit) return false
               continue
             }
-            bytes += Buffer.byteLength(text)
             for (const [i, line] of text.split('\n').entries()) {
-              if (line.includes(query) && hits++ >= offset)
-                results.push(`${path}:${i + 1}: ${bounded(line, 300)}`)
-              if (results.length >= 100) return false
+              const index = line.indexOf(query)
+              if (index >= 0 && hits++ >= offset)
+                results.push(`${path}:${i + 1}: ${excerpt(line, index, query.length)}`)
+              if (results.length > 100) return false
             }
           }
-          if (results.length >= 100) return false
+          if (results.length > 100) return false
         }
       }
       return true
     }
-    const complete = walk('', [])
-    return JSON.stringify({ results, nextOffset: complete || !results.length ? null : hits, complete })
+    const complete = walk(start, inherited)
+    const nextOffset = results.length > 100 ? offset + 100 : null
+    return JSON.stringify({ results: results.slice(0, 100), nextOffset, complete })
   }
 
   prepare(path: string, kind: Extract<Approval, { type: 'edit' }>['kind'], before: string, after: string) {
-    const file = this.resolve(path, kind === 'add')
+    const { file } = this.resolve(path, kind === 'add')
     const current = kind === 'add' ? undefined : readText(file)
     let next = after
     if (kind === 'add') {

@@ -64,6 +64,23 @@ test('read-only rejects unexpected tools even when a callback is present', async
     ['failed', 'failed'],
   )
 })
+test('declined commands finish the same item and return the decision to the model', async (t) => {
+  const command = call('run_command', { command: 'echo hello' })
+  const { start, requests } = await setup(t, [command], [answer('declined')])
+  const thread = start({ allowCommands: true, approve: () => false })
+  const { events } = await thread.runStreamed('run')
+  const items = (await Array.fromAsync(events)).filter((event) => event.item?.id === command.call_id)
+  assert.deepEqual(
+    items.map((event) => [event.type, event.item.type, event.item.status]),
+    [
+      ['item.started', 'command_execution', 'in_progress'],
+      ['item.completed', 'command_execution', 'failed'],
+    ],
+  )
+  assert.equal(items[1].item.exit_code, undefined)
+  assert.match(items[1].item.aggregated_output, /declined/)
+  assert.equal(requests[1].body.input.at(-1).output, items[1].item.aggregated_output)
+})
 for (const approve of [true, false])
   test('edit approval ' + approve, async (t) => {
     const { root, start, requests } = await setup(t, [edit], [answer('done')])
@@ -127,6 +144,73 @@ test('locks release on early exit, reject overlaps, and preserve good history', 
   await first.run('second')
   assert.deepEqual(readdirSync(join(home, 'sessions')), [first.id + '.json'])
 })
+test('terminal events release the turn immediately, even when iteration pauses', async (t) => {
+  const { start, home, requests, client, root } = await setup(t, [], [answer('ok')], [answer('next')])
+  const thread = start()
+  async function terminal(prompt) {
+    const { events } = await thread.runStreamed(prompt)
+    t.after(() => events.return())
+    for (;;) {
+      const { value, done } = await events.next()
+      assert.equal(done, false)
+      if (value.type === 'turn.completed' || value.type === 'turn.failed') {
+        assert.ok(!readdirSync(join(home, 'sessions')).some((name) => name.endsWith('.lock')))
+        return value.type
+      }
+    }
+  }
+  assert.equal(await terminal('failed attempt'), 'turn.failed')
+  assert.equal(await terminal('successful retry'), 'turn.completed')
+  assert.equal(client.listThreads(root)[0].title, 'successful retry')
+  await thread.run('follow up')
+  assert.deepEqual(
+    requests
+      .at(-1)
+      .body.input.filter((item) => item.role === 'user')
+      .map((item) => item.content),
+    ['successful retry', 'follow up'],
+  )
+})
+test('the last allowed request asks for an answer without tools', async (t) => {
+  const { start, requests } = await setup(t, [read], [answer('done')], [answer('one')])
+  await start({ maxSteps: 2 }).run('read')
+  await start({ maxSteps: 1 }).run('answer')
+  assert.ok(requests[0].body.tools.length)
+  for (const { body } of requests.slice(1)) {
+    assert.equal(body.tools, undefined)
+    assert.equal(body.parallel_tool_calls, undefined)
+  }
+  assert.equal(requests[1].body.input.at(-1).call_id, read.call_id)
+})
+test(
+  'aborting a pending approval releases the turn and ignores the late decision',
+  { timeout: 3000 },
+  async (t) => {
+    const { start, root, requests } = await setup(t, [edit], [answer('retry')])
+    const file = join(root, 'note')
+    writeFileSync(file, 'old')
+    const controller = new AbortController()
+    const waiting = Promise.withResolvers()
+    const decision = Promise.withResolvers()
+    const thread = start({
+      sandboxMode: 'workspace-write',
+      approve: () => {
+        waiting.resolve()
+        return decision.promise
+      },
+    })
+    const turn = thread.run('cancel me', { signal: controller.signal })
+    await waiting.promise
+    controller.abort()
+    await assert.rejects(turn, /cancelled/)
+    await thread.run('try again')
+    decision.resolve(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(readFileSync(file, 'utf8'), 'old')
+    assert.equal(requests.length, 2)
+    assert.equal(requests[1].body.input.length, 1)
+  },
+)
 test('bounded steps, duplicate ids and malformed arguments', async (t) => {
   const { start, requests } = await setup(
     t,
@@ -167,6 +251,15 @@ test('image input is resolved relative to the project', async (t) => {
   ])
   assert.equal(requests[0].body.input[0].content[0].image_url, 'data:image/png;base64,AAEC')
 })
+test('conversation titles use meaningful text and preserve whole Unicode characters', async (t) => {
+  const { root, start, client } = await setup(t, [answer('ok')])
+  const prefix = 'x'.repeat(99)
+  await start().run([
+    { type: 'text', text: '   ' },
+    { type: 'text', text: prefix + '🌲' },
+  ])
+  assert.equal(client.listThreads(root)[0].title, prefix)
+})
 test('interrupted and incomplete streams fail without saving', async (t) => {
   const { start, client, root } = await setup(
     t,
@@ -195,7 +288,10 @@ test('bad endpoints and invalid input fail before dispatch', async (t) => {
     assert.throws(() => new Codex({ baseUrl }), /HTTPS/)
   const { start, requests } = await setup(t)
   await assert.rejects(start().run('  '), /prompt/)
+  await assert.rejects(start().run([{ type: 'text', text: '   ' }]), /text or an image/)
   assert.throws(() => start({ maxSteps: 0 }), /integer/)
+  assert.throws(() => start({ commandTimeoutMs: -1 }), /commandTimeoutMs/)
+  assert.throws(() => start({ sandboxMode: '' }), /sandbox mode/)
   assert.throws(() => start({ workingDirectory: join(temp(t), 'missing') }))
   assert.equal(requests.length, 0)
 })

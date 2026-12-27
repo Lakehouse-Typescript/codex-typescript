@@ -1,6 +1,7 @@
+import { addAbortListener } from 'node:events'
 import type { FunctionTool, ResponseFunctionToolCall } from 'openai/resources/responses/responses'
 import { runCommand } from './command.js'
-import type { Approval, ThreadItem, ThreadOptions } from './types.js'
+import type { Approval, ThreadEvent, ThreadItem, ThreadOptions } from './types.js'
 import { bounded, message } from './util.js'
 import type { Workspace } from './workspace.js'
 
@@ -26,14 +27,18 @@ export function definitions(options: ThreadOptions) {
   const tools = [
     tool(
       'list_files',
-      'List files recursively. Use directory "." for the root and offset 0 for the first page.',
+      'List files recursively. Start at directory "." and offset 0. Continue at nextOffset or narrow the directory when the scan budget is reached.',
       { directory: string, offset: number },
     ),
-    tool('search', 'Find literal text. Use directory "." for the root and offset 0 for the first page.', {
-      query: string,
-      directory: string,
-      offset: number,
-    }),
+    tool(
+      'search',
+      'Find literal text. Start at directory "." and offset 0. Continue at nextOffset or narrow the directory when the scan budget is reached.',
+      {
+        query: string,
+        directory: string,
+        offset: number,
+      },
+    ),
     tool('read_file', 'Read numbered lines, starting at 1. Request up to 500 lines at once.', {
       path: string,
       start: number,
@@ -64,21 +69,32 @@ export function definitions(options: ThreadOptions) {
   return tools
 }
 
-export async function invoke(
+export async function* invoke(
   workspace: Workspace,
   options: ThreadOptions,
   call: ResponseFunctionToolCall,
   signal?: AbortSignal,
-): Promise<{ item: ThreadItem; output: string }> {
+): AsyncGenerator<ThreadEvent, { item: ThreadItem; output: string }> {
   const { name, call_id: id } = call
+  let command: string | undefined
   const result = (output: string, failed = false): { item: ThreadItem; output: string } => ({
     output,
     item: { id, type: 'tool_call', tool: name, status: failed ? 'failed' : 'completed', output },
   })
   async function review(request: Approval) {
-    if ((await options.approve?.(request)) !== true)
-      throw new Error('Request declined. Respect this decision and continue with the available information.')
-    signal?.throwIfAborted()
+    const decision = options.approve?.(request)
+    const cancelled = Promise.withResolvers<never>()
+    const listener = signal && addAbortListener(signal, () => cancelled.reject(signal.reason))
+    try {
+      const approved = await (signal ? Promise.race([decision, cancelled.promise]) : decision)
+      signal?.throwIfAborted()
+      if (approved !== true)
+        throw new Error(
+          'Request declined. Respect this decision and continue with the available information.',
+        )
+    } finally {
+      listener?.[Symbol.dispose]()
+    }
   }
   try {
     signal?.throwIfAborted()
@@ -111,6 +127,7 @@ export async function invoke(
         if (kind !== 'add' && kind !== 'delete' && kind !== 'update') throw new Error('Unknown edit kind')
         const change = workspace.prepare(path, kind, str('before'), str('after'))
         await review(change.request)
+        signal?.throwIfAborted()
         change.apply()
         return {
           item: { id, type: 'file_change', changes: [{ kind, path }], status: 'completed' },
@@ -118,7 +135,12 @@ export async function invoke(
         }
       }
       case 'run_command': {
-        const command = str('command')
+        command = str('command')
+        yield {
+          type: 'item.started',
+          item: { id, type: 'command_execution', command, aggregated_output: '', status: 'in_progress' },
+        }
+        signal?.throwIfAborted()
         await review({ type: 'command', command })
         const exec = await runCommand(workspace.root, command, options.commandTimeoutMs ?? 30000, signal)
         return {
@@ -137,6 +159,12 @@ export async function invoke(
     }
   } catch (error) {
     signal?.throwIfAborted()
-    return result('Error: ' + bounded(message(error), 1000), true)
+    const output = 'Error: ' + bounded(message(error), 1000)
+    if (command !== undefined)
+      return {
+        output,
+        item: { id, type: 'command_execution', command, status: 'failed', aggregated_output: output },
+      }
+    return result(output, true)
   }
 }
