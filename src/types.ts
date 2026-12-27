@@ -3,6 +3,29 @@ export type Approval =
   | { type: 'edit'; path: string; kind: 'add' | 'update' | 'delete'; diff: string }
   | { type: 'command'; command: string }
 
+export interface CommandRequest {
+  /** Matches the command_execution event and the provider's tool call. */
+  callId: string
+  command: string
+  /** Canonical path on the client. */
+  cwd: string
+  timeoutMs: number
+  /** Aborts on turn cancellation or command timeout. */
+  signal: AbortSignal
+  /** Read a current workspace text file under the same rules as read_file. */
+  readFile(path: string): { text: string; mode: number }
+}
+
+export interface CommandResult {
+  exit_code: number
+  aggregated_output: string
+}
+
+export interface CommandExecutor {
+  /** Run the approved command once. Only return output suitable for the model. */
+  execute(request: CommandRequest): Promise<CommandResult>
+}
+
 export interface ClientOptions {
   api?: 'chat' | 'responses'
   apiKey?: string
@@ -20,6 +43,8 @@ export interface ThreadOptions {
   /** Supply a decision for each proposed change or isolated command. */
   approve?: (request: Approval) => boolean | Promise<boolean>
   allowCommands?: boolean
+  /** Trusted replacement for Bubblewrap. Still requires allowCommands and approval. */
+  commandExecutor?: CommandExecutor
   tools?: boolean
   commandTimeoutMs?: number
   maxSteps?: number

@@ -129,11 +129,15 @@ export class Workspace {
     return bounded(readText(join(this.root, name)).text, 32000)
   }
 
+  readFile(path: string) {
+    return readText(this.resolve(path).file)
+  }
+
   read(path: string, start: number, count: number) {
     integer(start, 'start')
     integer(count, 'count', 500)
     return bounded(
-      readText(this.resolve(path).file)
+      this.readFile(path)
         .text.split('\n')
         .slice(start - 1, start + count - 1)
         .map((s, i) => `${start + i}: ${s}`)

@@ -33,6 +33,14 @@ File tools follow nested Git ignore rules and skip version-control directories, 
 
 For listing and search, start at offset 0 and pass the returned `nextOffset` to get the next page. A value of `null` ends pagination. If `complete` is also `false`, narrow the directory to continue within the scan budget. Scoped searches start directly in the chosen directory and apply ignore rules from its ancestors.
 
+## Custom command executors
+
+Pass a trusted `CommandExecutor` object in `ThreadOptions.commandExecutor`. Codex calls its `execute` method once after approval. The request includes the reviewed `command`, the tool's `callId`, the canonical workspace path `cwd`, `timeoutMs`, an `AbortSignal` named `signal` and `readFile(relativePath)`. The reader returns current text and permission bits under the workspace file rules above.
+
+The executor runs in the client process and owns isolation, workspace selection, environment, network access and cleanup. Treat it as trusted application code. Stop work when the signal aborts. Codex stops waiting on cancellation or timeout, but cannot forcibly stop an external backend. A timeout returns exit code 124. Cancelling the turn discards late results.
+
+Return a promise for `{ exit_code, aggregated_output }` on both successful and failed checks. Use a safe integer and a string. Only return text suitable for the model and conversation history. Codex limits the text to 24,000 characters plus a truncation marker. It discards extra fields and reports a generic failure for exceptions or invalid results. There is no retry through the built-in runner. Pass the executor again when resuming or forking a thread.
+
 ## Conversation storage
 
 Completed turns use private JSON files in `~/.codex-typescript/sessions`. Place `CODEX_TYPESCRIPT_HOME` outside projects to move the storage directory. Files contain conversation text, attachments and tool results. Use a private directory on a trusted filesystem. Resume checks the canonical workspace and API endpoint, restores the previous model and protocol by default, and uses the permissions supplied for the current invocation.

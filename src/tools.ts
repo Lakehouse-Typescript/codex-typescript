@@ -1,6 +1,6 @@
 import { addAbortListener } from 'node:events'
 import type { FunctionTool, ResponseFunctionToolCall } from 'openai/resources/responses/responses'
-import { runCommand } from './command.js'
+import { runCommand, runWithExecutor } from './command.js'
 import type { Approval, ThreadEvent, ThreadItem, ThreadOptions } from './types.js'
 import { bounded, message } from './util.js'
 import type { Workspace } from './workspace.js'
@@ -62,7 +62,9 @@ export function definitions(options: ThreadOptions) {
     tools.push(
       tool(
         'run_command',
-        'Run a reviewed shell command in a fresh offline copy of the project. Generated files disappear after this call.',
+        options.commandExecutor
+          ? 'Run a reviewed shell command with the configured executor. Available files and persistence depend on the executor.'
+          : 'Run a reviewed shell command in a fresh offline copy of the project. Generated files disappear after this call.',
         { command: string },
       ),
     )
@@ -142,7 +144,21 @@ export async function* invoke(
         }
         signal?.throwIfAborted()
         await review({ type: 'command', command })
-        const exec = await runCommand(workspace.root, command, options.commandTimeoutMs ?? 30000, signal)
+        const timeoutMs = options.commandTimeoutMs ?? 30000
+        const exec =
+          options.commandExecutor === undefined
+            ? await runCommand(workspace.root, command, timeoutMs, signal)
+            : await runWithExecutor(
+                options.commandExecutor,
+                {
+                  callId: id,
+                  command,
+                  cwd: workspace.root,
+                  timeoutMs,
+                  readFile: (path) => workspace.readFile(path),
+                },
+                signal,
+              )
         return {
           item: {
             id,

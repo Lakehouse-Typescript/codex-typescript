@@ -55,6 +55,34 @@ test('chat streams fragmented calls and supplies tool outputs with matching ids'
     content: '1: cobalt',
   })
 })
+test('chat replays the configured executor result with the original call ID', async (t) => {
+  const tool = {
+    index: 0,
+    id: 'cmd',
+    type: 'function',
+    function: {
+      name: 'run_command',
+      arguments: JSON.stringify({ command: 'check' }),
+    },
+  }
+  const fixture = await setup(t, chat([{ tool_calls: [tool] }], 'tool_calls'), chat([{ content: 'done' }]))
+  const result = { exit_code: 2, aggregated_output: 'two tests failed' }
+  const thread = startChat(fixture, {
+    allowCommands: true,
+    approve: () => true,
+    commandExecutor: {
+      async execute() {
+        return result
+      },
+    },
+  })
+  await thread.run('check')
+  assert.deepEqual(fixture.requests[1].body.messages.at(-1), {
+    role: 'tool',
+    tool_call_id: 'cmd',
+    content: JSON.stringify(result),
+  })
+})
 test('truncated chat answers cannot complete or run commands', async (t) => {
   const fixture = await setup(t, chat([{ content: 'partial' }], 'length'))
   await assert.rejects(startChat(fixture).run('x'), /length/)

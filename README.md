@@ -108,6 +108,26 @@ await scratch.run('Read README.md and create summary.md with a short overview.')
 
 Use `thread.runStreamed()` for incremental output, `client.listThreads()` to find past conversations, and `client.resumeThread(id)` or `client.forkThread(id)` to continue one. Pass an `AbortSignal` as `{ signal }` to either run method. See [the streaming example](examples/stream.mjs) and [operating details](FEATURES.md).
 
+### Run approved commands with OpenShell
+
+Set `commandExecutor` on a thread to choose a trusted execution backend. The built-in Bubblewrap runner stays the default. Both `allowCommands` and an explicit approval are required.
+
+With [openshell-typescript](https://github.com/Lakehouse-Typescript/openshell-typescript) installed alongside this library, this example allows one check on a single file.
+
+```ts
+import { Codex } from 'codex-typescript'
+import { createOpenShellExecutor } from 'openshell-typescript'
+
+const thread = new Codex().startThread({
+  allowCommands: true,
+  approve: (request) => request.type === 'command' && request.command === 'node --check src/app.js',
+  commandExecutor: createOpenShellExecutor({ files: ['src/app.js'] }),
+})
+await thread.run('Run node --check src/app.js and explain the result.')
+```
+
+Each command gets a new local OpenShell sandbox with just the selected project files. Approved edits are visible at the next invocation. Generated files are discarded. See [executor behavior](FEATURES.md#custom-command-executors) for the API and trust requirements.
+
 ## Verify locally
 
 ```sh
@@ -115,3 +135,5 @@ npm run check
 ```
 
 This runs formatting checks, strict TypeScript checks, the test suite, and a clean install of the packed CLI and library. The package check compiles and runs a separate TypeScript consumer. The command integration tests use Bubblewrap on Linux.
+
+For the optional OpenShell check, install a build of `openshell-typescript` that exports `createOpenShellExecutor`, run `npm run build`, then run `node --test scripts/openshell-smoke.mjs` on a supported Linux host. It uses a local model fixture and real sandboxes.

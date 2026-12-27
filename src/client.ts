@@ -142,6 +142,8 @@ export class Thread {
     this.workspace = new Workspace(options.workingDirectory ?? process.cwd())
     this.steps = integer(options.maxSteps ?? 24, 'maxSteps', 500)
     if (options.commandTimeoutMs !== undefined) integer(options.commandTimeoutMs, 'commandTimeoutMs')
+    if (options.commandExecutor !== undefined && typeof options.commandExecutor?.execute !== 'function')
+      throw new TypeError('commandExecutor must provide an execute method')
     if (options.sandboxMode !== undefined && !['read-only', 'workspace-write'].includes(options.sandboxMode))
       throw new Error('Unknown sandbox mode')
     if (options.ephemeral && savedId) throw new Error('Use forkThread to start an ephemeral copy')

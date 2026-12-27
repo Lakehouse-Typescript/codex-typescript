@@ -34,8 +34,13 @@ try {
   writeFileSync(
     join(dir, 'consumer.ts'),
     `
- import { Codex, type ThreadEvent, type Turn } from 'codex-typescript'
+ import { Codex, type ThreadEvent, type Turn, type CommandExecutor } from 'codex-typescript'
  const client=new Codex({model:'example'})
+ const commandExecutor:CommandExecutor={async execute({command,signal}){
+   signal.throwIfAborted()
+   return {exit_code:0,aggregated_output:command}
+ }}
+ client.startThread({commandExecutor,allowCommands:true,approve:()=>false})
  const thread=client.startThread({sandboxMode:'workspace-write',approve:request=>request.type==='edit' && request.kind==='add'})
  if(thread.id!==null) throw new Error('Expected a new conversation')
  async function followUp():Promise<Turn> {

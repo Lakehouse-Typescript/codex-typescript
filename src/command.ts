@@ -1,10 +1,50 @@
 import { spawn } from 'node:child_process'
+import { addAbortListener } from 'node:events'
+import type { CommandExecutor, CommandRequest, CommandResult } from './types.js'
 import { bounded, integer } from './util.js'
+
+function validate(command: string, timeout: number) {
+  if (!command.trim() || command.length > 16000 || command.includes('\0'))
+    throw new Error('Supply a command up to 16000 characters without NUL bytes')
+  integer(timeout, 'commandTimeoutMs')
+}
+
+export async function runWithExecutor(
+  executor: CommandExecutor,
+  request: Omit<CommandRequest, 'signal'>,
+  turn?: AbortSignal,
+): Promise<CommandResult> {
+  validate(request.command, request.timeoutMs)
+  turn?.throwIfAborted()
+  const deadline = new AbortController()
+  const signal = turn ? AbortSignal.any([turn, deadline.signal]) : deadline.signal
+  const timer = setTimeout(() => deadline.abort(), request.timeoutMs)
+  // Release the turn even if a backend ignores cancellation or settles late.
+  const cancelled = Promise.withResolvers<void>()
+  const listener = addAbortListener(signal, () => cancelled.resolve())
+  try {
+    const result = await Promise.race([executor.execute({ ...request, signal }), cancelled.promise])
+    signal.throwIfAborted()
+    if (!result) throw new TypeError('Missing command result')
+    // Only these fields may enter events, history and provider requests.
+    const { exit_code, aggregated_output } = result
+    if (!Number.isSafeInteger(exit_code) || typeof aggregated_output !== 'string')
+      throw new TypeError('Invalid command result')
+    return { exit_code, aggregated_output: bounded(aggregated_output) }
+  } catch {
+    turn?.throwIfAborted()
+    if (deadline.signal.aborted) return { exit_code: 124, aggregated_output: '[command timed out]' }
+    // Transport exceptions can contain private backend diagnostics.
+    throw new Error('Command executor failed')
+  } finally {
+    clearTimeout(timer)
+    listener[Symbol.dispose]()
+  }
+}
 
 export async function runCommand(root: string, command: string, timeout: number, signal?: AbortSignal) {
   if (process.platform !== 'linux') throw new Error('Isolated commands require Linux with Bubblewrap')
-  if (!command.trim() || command.length > 16000) throw new Error('Supply a command up to 16000 characters')
-  integer(timeout, 'commandTimeoutMs')
+  validate(command, timeout)
   signal?.throwIfAborted()
   const args = [
     '--unshare-user',
