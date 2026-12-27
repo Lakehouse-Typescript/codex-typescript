@@ -160,7 +160,10 @@ export class Thread {
     const items: Turn['items'] = []
     let finalResponse = ''
     for await (const event of this.events(input, options)) {
-      if (event.type === 'turn.failed') throw new Error(event.error.message)
+      if (event.type === 'turn.failed') {
+        const cause = options.signal?.aborted ? { cause: options.signal.reason } : undefined
+        throw new Error(event.error.message, cause)
+      }
       if (event.type === 'item.completed') {
         items.push(event.item)
         if (event.item.type === 'message') finalResponse = event.item.text

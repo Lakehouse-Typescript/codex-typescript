@@ -295,3 +295,15 @@ test('bad endpoints and invalid input fail before dispatch', async (t) => {
   assert.throws(() => start({ workingDirectory: join(temp(t), 'missing') }))
   assert.equal(requests.length, 0)
 })
+
+test('a cancelled turn keeps its cause and the thread stays reusable', async (t) => {
+  const { start, requests } = await setup(t, [answer('ok')])
+  const thread = start({ ephemeral: true })
+  const reason = new Error('Leaving the page')
+  await assert.rejects(
+    thread.run('first', { signal: AbortSignal.abort(reason) }),
+    (error) => error.message === 'Turn cancelled' && error.cause === reason,
+  )
+  assert.equal(requests.length, 0)
+  assert.equal((await thread.run('retry')).finalResponse, 'ok')
+})
