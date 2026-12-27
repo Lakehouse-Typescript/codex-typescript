@@ -77,6 +77,10 @@ node dist/cli.js exec -i screenshot.png "Describe the visible error"
 
 Plain `exec` writes the final answer to stdout and progress to stderr. With `--json`, stdout contains one event per line. Use `turn.completed` as the success signal. `turn.failed` carries the error and the CLI exits with status 1. Use `--output-schema FILE` with a trusted JSON Schema to request a structured result and validate it locally. The image path resolves from the workspace. Schema and output paths resolve from the invoking directory.
 
+When piping events to another process, read stdout one line at a time and
+keep stderr separate. Wait for the command to exit and check its status
+before treating the final output file as complete.
+
 ## Use the library
 
 Build a local package with `npm pack`, then install the resulting tarball in a consuming project. The package provides `codex` and `codex-typescript` in the project’s local `node_modules/.bin` directory. Run `./node_modules/.bin/codex-typescript --help` to select this implementation explicitly.
