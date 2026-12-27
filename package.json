@@ -1,0 +1,48 @@
+{
+  "name": "codex-typescript",
+  "version": "0.1.0",
+  "description": "Explore a repository, review edits and run isolated checks from a terminal or TypeScript.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "codex": "dist/cli.js",
+    "codex-typescript": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "examples",
+    "FEATURES.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:package": "node scripts/package-smoke.mjs",
+    "format": "prettier --write src test examples scripts package.json tsconfig.json",
+    "format:check": "prettier --check src test examples scripts package.json tsconfig.json",
+    "check": "npm run format:check && npm run typecheck && npm test && npm run test:package",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "ajv": ">=8.12.0",
+    "diff": ">=8.0.0",
+    "ignore": ">=6.0.0",
+    "openai": ">=6.0.0"
+  },
+  "devDependencies": {
+    "@types/node": ">=22.15.0",
+    "prettier": ">=3.5.0",
+    "typescript": ">=5.9.0"
+  }
+}

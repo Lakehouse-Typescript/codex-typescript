@@ -1,0 +1,112 @@
+# Codex TypeScript
+
+Explore a repository, review changes, and run checks from a terminal or a TypeScript program. This independent TypeScript implementation handles conversation history, model requests, tool calls, and approvals in Node.js.
+
+## Run from source
+
+Use Node.js 22.15 or later and npm.
+
+```sh
+npm ci
+npm run build
+node dist/cli.js --help
+npm test
+```
+
+The tests use temporary projects and a local HTTP server. For a live conversation, choose a model that supports streaming and function calls. Set `OPENAI_MODEL` and load `OPENAI_API_KEY` through your shell or secret manager for the default Responses API endpoint.
+
+```sh
+node dist/cli.js exec "Where does this project handle command timeouts?"
+node dist/cli.js resume --last "Which tests cover that behavior?"
+```
+
+For a local Chat Completions server, select its URL and an installed model. This example uses a small model for a short task.
+
+```sh
+node dist/cli.js exec --api chat --base-url http://127.0.0.1:11434/v1 \
+  --model qwen2.5:0.5b --ephemeral "Read the first line of README.md"
+```
+
+Use `OPENAI_BASE_URL` to keep the same endpoint across commands. Custom endpoints use `CODEX_TYPESCRIPT_API_KEY` for authentication. Loopback servers accept a local placeholder by default. Remote URLs use HTTPS.
+
+## Work interactively
+
+```sh
+node dist/cli.js -C /path/to/project -s workspace-write --commands
+```
+
+Type a request and press Enter. For example, try “Find why the sum test fails, propose a fix, and rerun just that test.” Each proposed file change includes a unified diff. Each proposed command shows the shell input. Enter `y` to approve once or press Enter to decline. Use `/status` for the current thread ID, `/threads` for history, `/resume ID` or `/fork ID` to continue, `/new` to start fresh, and `/exit` to finish.
+
+| Goal | Options |
+| --- | --- |
+| Answer from the prompt and conversation | `--no-tools` |
+| Inspect project files | Default read-only mode |
+| Review individual changes | `-s workspace-write` |
+| Review individual commands | `--commands` |
+| Apply edits automatically in a trusted workspace | `-s workspace-write --apply` |
+| Run commands automatically in an isolated copy | `--allow-commands` |
+| Keep a new conversation in memory | `--ephemeral` |
+
+File changes take effect individually as soon as you approve them. They remain in your working tree after a later interruption or failed check. Inspect them with `git diff` and `git status`.
+
+Commands use Linux, Bubblewrap at `/usr/bin/bwrap`, user namespaces, temporary overlay support, and a merged `/usr`. Each command sees the entire workspace, **including ignored files**, together with read-only system tools and a fresh environment. The process runs offline. Its output goes back to the selected model. Review commands carefully and choose a project directory containing only material you can share. Build products live for one command, so group dependent steps in a single shell invocation.
+
+## Review a change
+
+```sh
+node dist/cli.js review --uncommitted "Focus on error handling"
+node dist/cli.js review --base main
+node dist/cli.js review --commit HEAD
+```
+
+The first command provides a combined tracked diff and the names of untracked files for inspection. The branch comparison uses the merge base with the requested ref. Commit review uses the first parent. All three run in read-only mode. Use plain `review` for a broader project review.
+
+## Automate a task
+
+```sh
+printf 'Explain the following output' | node dist/cli.js exec -
+node dist/cli.js exec --json --ephemeral "Trace the request path"
+node dist/cli.js exec -o summary.txt "Summarize the build"
+node dist/cli.js exec -i screenshot.png "Describe the visible error"
+```
+
+Plain `exec` writes the final answer to stdout and progress to stderr. With `--json`, stdout contains one event per line. Use `turn.completed` as the success signal. `turn.failed` carries the error and the CLI exits with status 1. Use `--output-schema FILE` with a trusted JSON Schema to request a structured result and validate it locally. The image path resolves from the workspace. Schema and output paths resolve from the invoking directory.
+
+## Use the library
+
+Build a local package with `npm pack`, then install the resulting tarball in a consuming project. The package provides `codex` and `codex-typescript` in the project’s local `node_modules/.bin` directory. Run `./node_modules/.bin/codex-typescript --help` to select this implementation explicitly.
+
+```ts
+import { Codex, reviewPrompt } from 'codex-typescript'
+
+const client = new Codex()
+const thread = client.startThread({ workingDirectory: process.cwd() })
+const result = await thread.run(reviewPrompt({ uncommitted: true }))
+console.log(result.finalResponse, result.usage)
+
+const followUp = await thread.run('Which finding is easiest to reproduce?')
+console.log(followUp.finalResponse)
+```
+
+For edits, supply a decision function. This example limits automatic approval to a new file in a disposable project.
+
+```ts
+const scratch = client.startThread({
+  workingDirectory: '/path/to/disposable/project',
+  sandboxMode: 'workspace-write',
+  ephemeral: true,
+  approve: (request) =>
+    request.type === 'edit' && request.kind === 'add' && request.path === 'summary.md',
+})
+await scratch.run('Read README.md and create summary.md with a short overview.')
+```
+
+Use `thread.runStreamed()` for incremental output, `client.listThreads()` to find past conversations, and `client.resumeThread(id)` or `client.forkThread(id)` to continue one. Pass an `AbortSignal` as `{ signal }` to either run method. See [the streaming example](examples/stream.mjs) and [operating details](FEATURES.md).
+
+## Verify locally
+
+```sh
+npm run check
+```
+
+This runs formatting checks, strict TypeScript checks, the test suite, and a clean install of the packed CLI and library. The package check compiles and runs a separate TypeScript consumer. The command integration tests use Bubblewrap on Linux.
