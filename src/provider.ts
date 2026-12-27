@@ -43,8 +43,10 @@ export async function* responses(
   let response: Response | undefined
   for await (const event of stream) {
     signal?.throwIfAborted()
-    if (event.type === 'response.output_text.delta' || event.type === 'response.refusal.delta')
+    if (event.type === 'response.output_text.delta' || event.type === 'response.refusal.delta') {
       yield { type: 'message.delta', delta: event.delta, item_id: event.item_id }
+      signal?.throwIfAborted()
+    }
     if (event.type === 'response.completed') {
       response = event.response
       break
@@ -171,6 +173,7 @@ export async function* chat(
     if (delta) {
       text += delta
       yield { type: 'message.delta', delta, item_id: id || undefined }
+      signal?.throwIfAborted()
     }
     const fragments = choice.delta.tool_calls ?? []
     for (const part of fragments) {

@@ -1,10 +1,12 @@
-# Codex TypeScript
+# Codex TypeScript — Terminal workflows and library
 
 Explore a repository, review changes, and run checks from a terminal or a TypeScript program. This independent TypeScript implementation handles conversation history, model requests, tool calls, and approvals in Node.js.
 
-## Run from source
+Node.js 22.15+ · [Quick start](#quick-start) · [Review a change](#review-a-change) · [Use the library](#use-the-library) · [Features](FEATURES.md) · [Streaming example](examples/stream.mjs) · [Development](#development) · [License](#license)
 
-Use Node.js 22.15 or later and npm.
+## Quick start
+
+Build the CLI from the project directory and display the available commands.
 
 ```sh
 npm ci
@@ -24,6 +26,11 @@ For a live conversation, choose a model that supports streaming and function cal
 node dist/cli.js exec "Where does this project handle command timeouts?"
 node dist/cli.js resume --last "Which tests cover that behavior?"
 ```
+
+Use `node dist/cli.js threads --json` to see saved conversations for the current
+directory and endpoint, newest first. Both `resume --last` and `fork --last`
+select the first conversation in that list. In TypeScript, `client.latestThread()`
+finds the same entry in a single pass and returns `undefined` for an empty history.
 
 For a local Chat Completions server, select its URL and an installed model. This example uses a small model for a short task.
 
@@ -137,7 +144,7 @@ on `run` or `runStreamed` applies to just that turn.
 
 When you cancel `thread.run(input, { signal })`, the error keeps the message `Turn cancelled` and carries your signal's reason in `error.cause`. The thread is ready for the next turn.
 
-## Verify locally
+## Development
 
 ```sh
 npm run check
@@ -156,3 +163,7 @@ track usage and follow a declined command through to its final response.
 npm run build
 node --test test/client.test.mjs
 ```
+
+## License
+
+[Apache License 2.0](LICENSE)

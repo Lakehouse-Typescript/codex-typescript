@@ -119,6 +119,9 @@ export class Codex {
   forkThread(id: string, options: ThreadOptions = {}) {
     return new Thread(this, options, undefined, id)
   }
+  latestThread(workingDirectory = process.cwd()) {
+    return this.history.latest(new Workspace(workingDirectory).root, this.endpoint)
+  }
   listThreads(workingDirectory = process.cwd()) {
     return this.history.list(new Workspace(workingDirectory).root, this.endpoint)
   }

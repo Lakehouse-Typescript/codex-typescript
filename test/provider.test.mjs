@@ -4,6 +4,34 @@ import { join } from 'node:path'
 import { existsSync, writeFileSync, readFileSync } from 'node:fs'
 import { Codex } from '../dist/index.js'
 import { setup, call, answer, streamEvents } from './fixture.mjs'
+import { chat as readChat, responses as readResponses } from '../dist/provider.js'
+
+for (const read of [readChat, readResponses]) {
+  test(read.name + ' cancellation during a delta stops before the next provider read', async () => {
+    const stop = new AbortController()
+    const reason = new Error('stop after delta')
+    let reads = 0
+    let closed = false
+    async function* create() {
+      try {
+        reads++
+        yield read === readChat
+          ? { choices: [{ index: 0, delta: { content: 'a' } }] }
+          : { type: 'response.output_text.delta', delta: 'a' }
+        reads++
+      } finally {
+        closed = true
+      }
+    }
+    const connection = { chat: { completions: { create } }, responses: { create } }
+    const events = read(connection, { model: 'test', input: [], tools: [], signal: stop.signal })
+    assert.equal((await events.next()).value.delta, 'a')
+    stop.abort(reason)
+    await assert.rejects(events.next(), (error) => error === reason)
+    assert.equal(reads, 1)
+    assert.equal(closed, true)
+  })
+}
 
 function chat(chunks, reason = 'stop', totals = [{ prompt_tokens: 3, completion_tokens: 1 }]) {
   return (res) => {

@@ -137,7 +137,7 @@ async function main() {
   if (v.last && !continuation) throw new Error('Use --last with resume or fork')
   if (action === 'threads') return showThreads()
   if (action === 'resume' && v.ephemeral) throw new Error('Use fork --ephemeral to continue in memory')
-  const id = continuation ? (v.last ? list()[0]?.id : words.shift()) : undefined
+  const id = continuation ? (v.last ? client.latestThread(v.cd)?.id : words.shift()) : undefined
   if (continuation && !id) throw new Error('Supply a saved thread id or use --last with a saved conversation')
   const sandboxMode = v.sandbox ?? 'read-only'
   if (sandboxMode !== 'read-only' && sandboxMode !== 'workspace-write')

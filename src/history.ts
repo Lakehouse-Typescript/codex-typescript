@@ -44,28 +44,44 @@ export class History {
     return data
   }
 
-  list(root: string, endpoint: string) {
+  private *entries(root: string, endpoint: string) {
     let files: string[]
     try {
       files = readdirSync(this.directory)
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
       throw error
     }
-    const info: ThreadInfo[] = []
     for (const file of files) {
       if (!file.endsWith('.json') || !validId.test(file.slice(0, -5))) continue
       try {
         const session = this.load(file.slice(0, -5))
         if (session.workingDirectory === root && session.endpoint === endpoint) {
           const { id, workingDirectory, api, model, updatedAt, title } = session
-          info.push({ id, workingDirectory, api, model, updatedAt, title })
+          const time = Date.parse(updatedAt)
+          if (Number.isFinite(time))
+            yield { time, info: { id, workingDirectory, api, model, updatedAt, title } }
         }
       } catch {
         continue
       }
     }
-    return info.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  }
+
+  list(root: string, endpoint: string): ThreadInfo[] {
+    return [...this.entries(root, endpoint)].sort((a, b) => b.time - a.time).map(({ info }) => info)
+  }
+
+  latest(root: string, endpoint: string) {
+    let newest: ThreadInfo | undefined
+    let newestTime = -Infinity
+    for (const { time, info } of this.entries(root, endpoint)) {
+      if (time > newestTime) {
+        newest = info
+        newestTime = time
+      }
+    }
+    return newest
   }
 
   lock(id: string) {
