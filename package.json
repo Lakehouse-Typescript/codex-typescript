@@ -2,6 +2,14 @@
   "name": "codex-typescript",
   "version": "0.1.0",
   "description": "Explore a repository, review edits and run isolated checks from a terminal or TypeScript.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lakehouse-Typescript/codex-typescript.git"
+  },
+  "homepage": "https://github.com/Lakehouse-Typescript/codex-typescript",
+  "bugs": {
+    "url": "https://github.com/Lakehouse-Typescript/codex-typescript/issues"
+  },
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
