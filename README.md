@@ -143,3 +143,13 @@ npm run check
 This runs formatting checks, strict TypeScript checks, the test suite, and a clean install of the packed CLI and library. The package check compiles and runs a separate TypeScript consumer. The command integration tests use Bubblewrap on Linux.
 
 For the optional OpenShell check, install a build of `openshell-typescript` that exports `createOpenShellExecutor`, run `npm run build`, then run `node --test scripts/openshell-smoke.mjs` on a supported Linux host. It uses a local model fixture and real sandboxes.
+
+### Check a streamed reply locally
+
+The client tests use a local HTTP endpoint to replay streamed tool calls,
+track usage and follow a declined command through to its final response.
+
+```sh
+npm run build
+node --test test/client.test.mjs
+```
