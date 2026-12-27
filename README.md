@@ -132,6 +132,9 @@ await thread.run('Run node --check src/app.js and explain the result.')
 
 Each command gets a new local OpenShell sandbox with just the selected project files. Approved edits are visible at the next invocation. Generated files are discarded. See [executor behavior](FEATURES.md#custom-command-executors) for the API and trust requirements.
 
+Pass `{ signal }` to `startThread` to stop all turns in that thread. A signal
+on `run` or `runStreamed` applies to just that turn.
+
 When you cancel `thread.run(input, { signal })`, the error keeps the message `Turn cancelled` and carries your signal's reason in `error.cause`. The thread is ready for the next turn.
 
 ## Verify locally

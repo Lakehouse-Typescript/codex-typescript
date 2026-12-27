@@ -36,6 +36,8 @@ export interface ClientOptions {
 }
 
 export interface ThreadOptions {
+  /** Cancel every turn in this thread. A turn may also supply its own signal. */
+  signal?: AbortSignal
   workingDirectory?: string
   sandboxMode?: SandboxMode
   model?: string

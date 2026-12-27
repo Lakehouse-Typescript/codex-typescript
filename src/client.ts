@@ -152,16 +152,24 @@ export class Thread {
     return this.startedId ?? this.savedId ?? null
   }
 
+  private turnOptions(options: TurnOptions): TurnOptions {
+    const scope = this.options.signal
+    if (!scope || scope === options.signal) return options
+    const signal = options.signal ? AbortSignal.any([scope, options.signal]) : scope
+    return { ...options, signal }
+  }
+
   async runStreamed(input: Input, options: TurnOptions = {}): Promise<StreamedTurn> {
-    return { events: this.events(input, options) }
+    return { events: this.events(input, this.turnOptions(options)) }
   }
 
   async run(input: Input, options: TurnOptions = {}): Promise<Turn> {
     const items: Turn['items'] = []
     let finalResponse = ''
-    for await (const event of this.events(input, options)) {
+    const turn = this.turnOptions(options)
+    for await (const event of this.events(input, turn)) {
       if (event.type === 'turn.failed') {
-        const cause = options.signal?.aborted ? { cause: options.signal.reason } : undefined
+        const cause = turn.signal?.aborted ? { cause: turn.signal.reason } : undefined
         throw new Error(event.error.message, cause)
       }
       if (event.type === 'item.completed') {
