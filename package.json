@@ -2,11 +2,19 @@
   "name": "codex-typescript",
   "version": "0.1.0",
   "description": "Explore a repository, review edits and run isolated checks from a terminal or TypeScript.",
+  "keywords": [
+    "cli",
+    "terminal",
+    "developer-tools",
+    "code-review",
+    "sandbox",
+    "typescript"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Lakehouse-Typescript/codex-typescript.git"
   },
-  "homepage": "https://github.com/Lakehouse-Typescript/codex-typescript",
+  "homepage": "https://github.com/Lakehouse-Typescript/codex-typescript#readme",
   "bugs": {
     "url": "https://github.com/Lakehouse-Typescript/codex-typescript/issues"
   },
@@ -31,7 +39,8 @@
   "files": [
     "dist",
     "examples",
-    "FEATURES.md"
+    "FEATURES.md",
+    "GUIDE.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",

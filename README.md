@@ -1,10 +1,12 @@
-# Terminal code review and automation in TypeScript
+# Terminal tools for TypeScript — Review code and automate checks
 
 Explore a repository, review a Git diff and run isolated checks from Node.js. The CLI and TypeScript library support streaming replies, saved conversations and approval prompts for edits and commands.
 
+Node.js 22.15+ · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/codex-typescript/blob/main/FEATURES.md) · [Guide](https://github.com/Lakehouse-Typescript/codex-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
+
 ## Quick start
 
-Use Node.js 22.15+ in the checkout. Build the CLI and display the available commands.
+From the checkout, build the CLI and display the available commands.
 
 ```sh
 npm ci
@@ -28,5 +30,3 @@ The first command asks the model to inspect the project in read-only mode. The s
 Run `node dist/cli.js review --base main` to review changes from the merge base. Choose a project whose contents you can share with the selected provider. The [permissions guide](GUIDE.md#work-interactively) explains file access and command isolation.
 
 [Terminal guide](GUIDE.md) · [TypeScript API](GUIDE.md#use-the-library) · [Streaming example](examples/stream.mjs) · [Development](GUIDE.md#development)
-
-[Features](FEATURES.md) · [Apache 2.0](LICENSE)
