@@ -9,7 +9,7 @@ import { clean, integer, message } from './util.js'
 
 const help = `Codex TypeScript — work on a repository from your terminal
 
-Usage
+Usage:
   codex [prompt]                     Start a conversation
   codex exec [prompt | -]            Run once, reading stdin when omitted
   codex resume <id> [prompt]         Continue a saved conversation
@@ -315,6 +315,9 @@ async function main() {
   }
 }
 main().catch((error) => {
-  line(message(error))
+  if (error?.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') {
+    line(message(error).split('. To specify a positional argument')[0]!)
+    line('Run with --help for usage.')
+  } else line(message(error))
   process.exitCode = 1
 })
