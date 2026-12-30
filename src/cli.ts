@@ -7,15 +7,19 @@ import { Codex } from './client.js'
 import type { Approval, ThreadOptions, UserInput } from './types.js'
 import { clean, integer, message } from './util.js'
 
-const help = `Codex TypeScript — work on a repository from your terminal
+const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+const invokedName = process.argv[1]?.split(/[\\/]/).pop() ?? ''
+const cliName = Object.hasOwn(manifest.bin, invokedName) ? invokedName : Object.keys(manifest.bin)[0]
+
+const help = `Work on a repository from your terminal
 
 Usage:
-  codex [prompt]                     Start a conversation
-  codex exec [prompt | -]            Run once, reading stdin when omitted
-  codex resume <id> [prompt]         Continue a saved conversation
-  codex fork <id> [prompt]           Branch a saved conversation
-  codex threads                      List saved conversations here
-  codex review [focus]               Inspect the project in read-only mode
+  ${cliName} [prompt]                     Start a conversation
+  ${cliName} exec [prompt | -]            Run once, reading stdin when omitted
+  ${cliName} resume <id> [prompt]         Continue a saved conversation
+  ${cliName} fork <id> [prompt]           Branch a saved conversation
+  ${cliName} threads                      List saved conversations here
+  ${cliName} review [focus]               Inspect the project in read-only mode
 
 Options
   -C, --cd DIR                Workspace directory (default current directory)
@@ -107,8 +111,9 @@ async function main() {
     },
   })
   if (v.help) return console.log(help)
-  if (v.version)
-    return console.log(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version)
+  if (v.version) {
+    return console.log(manifest.version)
+  }
   const exec = words[0] === 'exec'
   if (exec) words.shift()
   const action = ['threads', 'resume', 'fork', 'review'].includes(words[0] ?? '') ? words.shift() : 'start'

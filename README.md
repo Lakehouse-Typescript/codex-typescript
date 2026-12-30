@@ -2,7 +2,7 @@
 
 Search a repository, review a Git diff or run an isolated check from the terminal or TypeScript. You can follow replies as they stream in, resume a saved conversation and approve proposed changes and commands.
 
-Node.js 22.15+ · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/codex-typescript/blob/main/FEATURES.md) · [Guide](https://github.com/Lakehouse-Typescript/codex-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
+Node.js 22.15+ · [Quick start](#quick-start) · [CLI](#command-line) · [Features](https://github.com/Lakehouse-Typescript/codex-typescript/blob/main/FEATURES.md) · [Guide](https://github.com/Lakehouse-Typescript/codex-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
 
 ## Quick start
 
@@ -30,5 +30,9 @@ node dist/cli.js resume --last "Which tests cover that behavior?"
 ## Review changes
 
 Choose a project whose contents you can share with the selected provider. Run `node dist/cli.js review --base main` to review changes since your branch and `main` diverged. The [permissions guide](GUIDE.md#work-interactively) explains file access and command isolation.
+
+## Command line
+
+For a local check, run `node dist/cli.js --version`. Open `node dist/cli.js review --help` to see which changes you can select for review.
 
 [Terminal guide](GUIDE.md) · [TypeScript API](GUIDE.md#use-the-library) · [Streaming example](examples/stream.mjs) · [Development](GUIDE.md#development)
