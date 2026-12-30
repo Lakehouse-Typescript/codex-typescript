@@ -50,7 +50,10 @@
     "format": "prettier --write src test examples scripts package.json tsconfig.json",
     "format:check": "prettier --check src test examples scripts package.json tsconfig.json",
     "check": "npm run format:check && npm run typecheck && npm test && npm run test:package",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "lint": "node scripts/lint.mjs",
+    "lint:folders": "node scripts/lint.mjs --folders",
+    "lint:code": "oxlint . --disable-nested-config --format unix"
   },
   "dependencies": {
     "ajv": ">=8.12.0",
@@ -60,6 +63,7 @@
   },
   "devDependencies": {
     "@types/node": ">=22.15.0",
+    "oxlint": ">=1.95.0",
     "prettier": ">=3.5.0",
     "typescript": ">=5.9.0"
   }
