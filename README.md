@@ -6,7 +6,7 @@ Node.js 22.15+ · [Quick start](#quick-start) · [Install from source](#install-
 
 ## Quick start
 
-Build the CLI at the repository root and check its help screen for `exec`, `resume` and `review`.
+Build the CLI from the repository root. In the help output, look for `exec` to start a task, `resume` to continue it and `review` to inspect changes.
 
 ```sh
 npm ci
@@ -38,6 +38,17 @@ For a local check, run `node dist/cli.js --version`. Open `node dist/cli.js revi
 [Terminal guide](GUIDE.md) · [TypeScript API](GUIDE.md#use-the-library) · [Streaming example](examples/stream.mjs) · [Development](GUIDE.md#development)
 
 ## Install from source
+
+### Run the local CLI
+
+After `npm install` and `npm run build` in the repository root, use these commands to see the options and version for `codex`.
+
+```sh
+npm run --silent cli -- --help
+npm run --silent cli -- --version
+```
+
+### Test the npm archive
 
 From the repository root, install the local build in a temporary project and check its version.
 

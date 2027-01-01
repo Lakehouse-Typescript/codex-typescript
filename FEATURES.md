@@ -1,5 +1,9 @@
 # Operating details
 
+[Project overview](README.md) · [Quick start](README.md#quick-start) · [CLI](README.md#command-line) · [Guide](GUIDE.md)
+
+[Requests and events](#requests-and-events) · [Workspace data](#workspace-data) · [Custom command executors](#custom-command-executors) · [Conversation storage](#conversation-storage) · [Local checks](#local-checks)
+
 ## Requests and events
 
 The default protocol is streaming Responses. Choose `--api chat` for streaming Chat Completions. Each protocol supports function calls, text deltas, usage reporting, and structured results with compatible models. The client requests stateless Responses and carries the completed output and tool results into later requests. Chat requests use role-based messages and matching tool call IDs.

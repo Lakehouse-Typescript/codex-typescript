@@ -44,8 +44,8 @@ Options
   -o, --output-last-message FILE
                               Save the final answer
       --json                  Emit newline-delimited events
-  -h, --help                  Show help
-  -V, --version               Print package version
+  -h, --help                  Show this help
+  -V, --version               Print the installed version
 
 Use OPENAI_API_KEY with the default service, or CODEX_TYPESCRIPT_API_KEY with
 a custom endpoint. HTTP is available on loopback. Commands use Linux

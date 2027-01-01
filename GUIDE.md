@@ -1,6 +1,8 @@
 # Terminal workflows and TypeScript API
 
-[Quick start](README.md) · [Interactive mode](#work-interactively) · [Review](#review-a-change) · [Scripting](#automate-a-task) · [Library](#use-the-library) · [Development](#development)
+[Project overview](README.md) · [Quick start](README.md#quick-start) · [CLI](README.md#command-line) · [Features](FEATURES.md)
+
+[Interactive mode](#work-interactively) · [Review](#review-a-change) · [Scripting](#automate-a-task) · [Library](#use-the-library) · [Development](#development)
 
 ## Conversation history and model endpoints
 
