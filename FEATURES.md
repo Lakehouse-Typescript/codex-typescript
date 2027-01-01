@@ -37,9 +37,9 @@ For listing and search, start at offset 0 and pass the returned `nextOffset` to 
 
 Pass a trusted `CommandExecutor` object in `ThreadOptions.commandExecutor`. Codex calls its `execute` method once after approval. The request includes the reviewed `command`, the tool's `callId`, the canonical workspace path `cwd`, `timeoutMs`, an `AbortSignal` named `signal` and `readFile(relativePath)`. The reader returns current text and permission bits under the workspace file rules above.
 
-The executor runs in the client process and owns isolation, workspace selection, environment, network access and cleanup. Treat it as trusted application code. Stop work when the signal aborts. Codex stops waiting on cancellation or timeout, but cannot forcibly stop an external backend. A timeout returns exit code 124. Cancelling the turn discards late results.
+The executor runs in the client process and owns isolation, workspace selection, environment, network access and cleanup. Treat it as trusted application code. Stop work when the signal aborts. Codex stops waiting on cancellation or timeout. The external backend controls when its work stops. A timeout returns exit code 124. Cancelling the turn discards late results.
 
-Return a promise for `{ exit_code, aggregated_output }` on both successful and failed checks. Use a safe integer and a string. Only return text suitable for the model and conversation history. Codex limits the text to 24,000 characters plus a truncation marker. It discards extra fields and reports a generic failure for exceptions or invalid results. There is no retry through the built-in runner. Pass the executor again when resuming or forking a thread.
+Return a promise for `{ exit_code, aggregated_output }` on both successful and failed checks. Use a safe integer and a string. Only return text suitable for the model and conversation history. Codex limits the text to 24,000 characters plus a truncation marker. It discards extra fields and reports a generic failure for exceptions or invalid results. The custom executor remains the sole runner for that operation. Pass the executor again when resuming or forking a thread.
 
 ## Conversation storage
 
