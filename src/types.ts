@@ -54,7 +54,7 @@ export interface ThreadOptions {
 }
 
 export type UserInput = { type: 'text'; text: string } | { type: 'local_image'; path: string }
-export type Input = string | UserInput[]
+export type Input = string | readonly UserInput[]
 export interface TurnOptions {
   signal?: AbortSignal
   outputSchema?: Record<string, unknown>
