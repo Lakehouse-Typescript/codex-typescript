@@ -1,4 +1,4 @@
-# Terminal tools for TypeScript
+# Terminal tools for TypeScript - Review Git diffs and run isolated checks
 
 Search a repository, review a Git diff or run an isolated check from the terminal or TypeScript. You can follow replies as they stream in, resume a saved conversation and approve proposed changes and commands.
 

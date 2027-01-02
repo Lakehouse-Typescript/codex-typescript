@@ -6,6 +6,7 @@ import { reviewPrompt } from './review.js'
 import { Codex } from './client.js'
 import type { Approval, ThreadOptions, UserInput } from './types.js'
 import { clean, integer, message } from './util.js'
+import { terminalMessages } from './terminal-output.js'
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 const invokedName = process.argv[1]?.split(/[\\/]/).pop() ?? ''
@@ -54,32 +55,6 @@ Bubblewrap and can read the entire workspace, including ignored files.`
 const line = (value: string) => process.stderr.write(clean(value) + '\n')
 const json = (value: unknown) => process.stdout.write(JSON.stringify(value) + '\n')
 const commands = '/new  /threads  /resume ID  /fork ID  /status  /help  /exit'
-
-function terminalMessages() {
-  const pending = new Map<string | undefined, string>()
-  return {
-    delta(id: string | undefined, text: string) {
-      if (pending.size && !pending.has(id)) console.log()
-      pending.set(id, (pending.get(id) ?? '') + text)
-      process.stdout.write(clean(text))
-    },
-    complete(id: string, text: string) {
-      const key = pending.has(id) ? id : undefined
-      const shown = pending.get(key) ?? ''
-      // Some providers stream several messages together and omit the IDs.
-      if (key === undefined && shown.length > text.length && shown.startsWith(text)) {
-        pending.set(key, shown.slice(text.length))
-        return
-      }
-      pending.delete(key)
-      const remaining = text.startsWith(shown) ? text.slice(shown.length) : '\n' + text
-      if (remaining || !pending.size) console.log(clean(remaining))
-    },
-    interrupt() {
-      if (pending.size) console.log()
-    },
-  }
-}
 
 async function main() {
   const { values: v, positionals: words } = parseArgs({
